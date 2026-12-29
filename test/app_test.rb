@@ -1,0 +1,105 @@
+require_relative "test_helper"
+require "rack/test"
+require "ferry/config"
+require "ferry/app"
+
+class AppTest < Minitest::Test
+  include Rack::Test::Methods
+
+  class FakeRelay
+    attr_reader :updates
+
+    def initialize
+      @updates = []
+    end
+
+    def handle_max_update(update) = @updates << [:max, update]
+
+    def handle_telegram_update(update) = @updates << [:telegram, update]
+  end
+
+  Worker = Struct.new(:alive?)
+
+  ENV_OK = {
+    "TELEGRAM_BOT_TOKEN" => "tg-token",
+    "MAX_BOT_TOKEN"      => "max-token",
+    "MAX_WEBHOOK_SECRET" => "s3cret-value",
+    "TELEGRAM_WEBHOOK_SECRET" => "other_secret-1",
+    "TELEGRAM_GROUP_ID"  => "-100",
+    "TELEGRAM_OWNER_ID"  => "42"
+  }.freeze
+
+  def setup
+    @relay = FakeRelay.new
+    Ferry::App.set :config, Ferry::Config.from_env(ENV_OK)
+    Ferry::App.set :host_authorization, permitted_hosts: ["example.org"]
+    Ferry::App.set :relay, @relay
+    Ferry::App.set :worker, Worker.new(true)
+    Ferry::App.set :store, Struct.new(:healthy?).new(true)
+  end
+
+  def app = Ferry::App
+
+  def test_health
+    get "/health"
+
+    assert last_response.ok?
+    assert_equal "ok", last_response.body
+  end
+
+  def test_health_checks_database
+    Ferry::App.store[0] = false
+    get "/health"
+    assert_equal 503, last_response.status
+  end
+
+  def test_health_fails_when_the_delivery_worker_is_stopped
+    Ferry::App.set :worker, Worker.new(false)
+
+    get "/health"
+
+    assert_equal 503, last_response.status
+  end
+
+  def test_max_webhook_passes_update_to_relay
+    post "/max", { update_type: "message_created" }.to_json, "HTTP_X_MAX_BOT_API_SECRET" => "s3cret-value", "CONTENT_TYPE" => "application/json"
+
+    assert last_response.ok?
+    assert_equal [[:max, { "update_type" => "message_created" }]], @relay.updates
+  end
+
+  def test_telegram_webhook_passes_update_to_relay
+    post "/telegram", { message: { text: "hi" } }.to_json, "HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN" => "other_secret-1", "CONTENT_TYPE" => "application/json"
+
+    assert last_response.ok?
+    assert_equal [[:telegram, { "message" => { "text" => "hi" } }]], @relay.updates
+  end
+
+  def test_telegram_webhook_rejects_wrong_secret
+    post "/telegram", "{}", "HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN" => "s3cret-value"
+
+    assert_equal 401, last_response.status
+    assert_empty @relay.updates
+  end
+
+  def test_max_webhook_rejects_wrong_secret
+    post "/max", "{}", "HTTP_X_MAX_BOT_API_SECRET" => "wrong"
+
+    assert_equal 401, last_response.status
+    assert_empty @relay.updates
+  end
+
+  def test_max_webhook_rejects_missing_secret
+    post "/max", "{}"
+
+    assert_equal 401, last_response.status
+    assert_empty @relay.updates
+  end
+
+  def test_broken_json_gets_400_and_is_not_passed_to_relay
+    post "/max", "not json", "HTTP_X_MAX_BOT_API_SECRET" => "s3cret-value"
+
+    assert_equal 400, last_response.status
+    assert_empty @relay.updates
+  end
+end

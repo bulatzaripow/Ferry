@@ -1,0 +1,33 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# SQLite and backups
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.db.gz
+
+# Local certificates and private keys
+/certs/*.pem
+/certs/*.crt
+*.key
+*.p12
+*.pfx
+
+# Ruby and Bundler
+/.bundle/
+/vendor/bundle/
+/coverage/
+/tmp/
+/log/
+*.log
+*.pid
+
+# Editors and macOS
+.idea/
+.vscode/
+.DS_Store
